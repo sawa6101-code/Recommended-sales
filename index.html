@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>接客推奨アイテム検索（12月度）</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;background:#f4f6f8;color:#17202a;font-size:14px}
+header{background:#0b6e4f;color:#fff;padding:14px 16px}h1{font-size:19px;margin:0}header p{margin:4px 0 0;opacity:.9;font-size:12px}
+main{max-width:900px;margin:auto;padding:12px}.card{background:#fff;border-radius:12px;padding:12px;margin-bottom:12px;box-shadow:0 1px 4px #0001}
+input[type=search]{width:100%;font-size:17px;padding:12px;border:1px solid #bbb;border-radius:9px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}button{border:1px solid #0b6e4f;background:#fff;color:#0b6e4f;border-radius:999px;padding:8px 13px;font-size:14px;cursor:pointer}
+button.on{background:#0b6e4f;color:#fff}button.primary{background:#0b6e4f;color:#fff}
+#count{color:#555;margin:10px 2px}.item{background:#fff;border-radius:10px;padding:11px 12px;margin-bottom:8px;box-shadow:0 1px 3px #0001}
+.name{font-weight:700;font-size:15px;line-height:1.45}.meta{color:#555;font-size:12px;margin-top:4px;line-height:1.6}
+.badge{display:inline-block;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;margin-right:5px}
+.star{background:#fff0b3;color:#7a5200}.pillar{background:#ffd6d6;color:#8b1e1e}.pts{background:#e3f2fd;color:#0d47a1}
+video{width:100%;max-height:320px;background:#000;border-radius:10px;display:none;margin-top:10px}
+.muted{color:#666;font-size:12px;line-height:1.6}
+</style>
+</head>
+<body>
+<header><h1>接客推奨アイテム検索</h1><p>12月度・全1,779件</p></header>
+<main>
+<section class="card">
+<input id="q" type="search" placeholder="商品名（ひらがな可）・JANコードで検索" autocomplete="off">
+<div class="row" id="filters">
+<button data-f="all" class="on">すべて</button>
+<button data-f="star">★ 強化アイテム（524件）</button>
+<button data-f="pillar">★ 10本柱（101件）</button>
+<button id="camera" class="primary">📷 カメラでJAN読み取り</button>
+</div>
+<video id="video" playsinline muted></video>
+<p id="camMsg" class="muted"></p>
+</section>
+<div id="count">読み込み中…</div>
+<div id="list"></div>
+<p class="muted">※カメラ読み取りは対応端末・ブラウザのみです。使えない場合はJANコードを手入力してください。</p>
+</main>
+<script>
+let items=[],filter='all';
+const $=id=>document.getElementById(id);
+const norm=s=>(s||'').normalize('NFKC').toLowerCase().replace(/[\u3041-\u3096]/g,c=>String.fromCharCode(c.charCodeAt(0)+0x60)).replace(/[\s　・\-ー]/g,'');
+async function init(){
+  items=await fetch('items.json').then(r=>r.json());
+  render();
+}
+function render(){
+  const q=norm($('q').value), qd=$('q').value.replace(/\D/g,'');
+  const out=items.filter(x=>{
+    if(filter==='star'&&!x.star)return false;
+    if(filter==='pillar'&&!x.pillar_star)return false;
+    if(!q)return true;
+    return norm(x.name).includes(q)||(qd&&x.jan.includes(qd));
+  });
+  $('count').textContent=`${out.length.toLocaleString()}件`;
+  $('list').innerHTML=out.slice(0,300).map(x=>`<article class="item">
+    <div class="name">${esc(x.name)}</div>
+    <div class="meta">
+      ${x.star?'<span class="badge star">★ 強化アイテム</span>':''}
+      ${x.pillar_star?'<span class="badge pillar">★ 10本柱</span>':''}
+      <span class="badge pts">${x.points}ポイント</span><br>
+      JAN ${esc(x.jan)}${x.price?` ／ ${Number(x.price).toLocaleString()}円`:''}${x.cat?` ／ ${esc(x.cat)}`:''}${x.note?` ／ ${esc(x.note)}`:''}
+    </div></article>`).join('')+(out.length>300?'<p class="muted">300件まで表示しています。検索で絞り込んでください。</p>':'');
+}
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+$('q').addEventListener('input',render);
+$('filters').addEventListener('click',e=>{
+  const b=e.target.closest('button[data-f]');if(!b)return;
+  filter=b.dataset.f;
+  document.querySelectorAll('#filters button[data-f]').forEach(x=>x.classList.toggle('on',x===b));
+  render();
+});
+let stream=null;
+$('camera').addEventListener('click',async()=>{
+  const msg=$('camMsg'),video=$('video');
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;video.style.display='none';$('camera').textContent='📷 カメラでJAN読み取り';return;}
+  if(!('BarcodeDetector' in window)||!navigator.mediaDevices?.getUserMedia){
+    msg.textContent='この端末・ブラウザではカメラ読み取りに対応していません。JANコードを手入力してください。';return;
+  }
+  try{
+    const detector=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e']});
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+    video.srcObject=stream;video.style.display='block';await video.play();
+    $('camera').textContent='カメラを止める';msg.textContent='バーコードをカメラに映してください。';
+    const tick=async()=>{
+      if(!stream)return;
+      try{
+        const codes=await detector.detect(video);
+        if(codes.length){
+          $('q').value=codes[0].rawValue;render();
+          stream.getTracks().forEach(t=>t.stop());stream=null;video.style.display='none';
+          $('camera').textContent='📷 カメラでJAN読み取り';msg.textContent='読み取りました：'+codes[0].rawValue;return;
+        }
+      }catch(e){}
+      requestAnimationFrame(tick);
+    };
+    tick();
+  }catch(e){
+    msg.textContent='カメラを開始できませんでした。JANコードを手入力してください。';
+  }
+});
+init().catch(()=>{$('count').textContent='データを読み込めませんでした。';});
+</script>
+</body>
+</html>
